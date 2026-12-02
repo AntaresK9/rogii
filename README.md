@@ -14,7 +14,8 @@ Repositorio del equipo para la competencia de Kaggle
 │   ├── raw/          # datos de Kaggle tal cual (ignorado por git)
 │   ├── processed/    # datos transformados / features (ignorado)
 │   └── external/     # datos externos (ignorado)
-├── notebooks/        # todo el código va aquí (ver notebooks/README.md)
+├── notebooks/        # un notebook por etapa (ver notebooks/README.md)
+├── src/rogii/        # código compartido entre notebooks (carga, folds, métrica, modelos)
 ├── models/           # modelos entrenados (ignorado)
 ├── submissions/      # csv de submissions (ignorado)
 ├── reports/figures/  # figuras para compartir (ignorado)
@@ -47,7 +48,7 @@ make kernel           # (opcional) registra el kernel para VSCode
 
 ## Flujo de trabajo
 
-- Código en notebooks dentro de `notebooks/` siguiendo la convención de `notebooks/README.md`.
+- Código en notebooks dentro de `notebooks/` siguiendo la convención de `notebooks/README.md`; las funciones compartidas van en `src/rogii/`.
 - Los outputs de los notebooks se eliminan automáticamente al commitear (nbstripout), así los diffs quedan limpios.
 - Submissions: `make submit FILE=submissions/archivo.csv MSG="descripción"`.
 - Una rama por persona/experimento; PRs a `main`.

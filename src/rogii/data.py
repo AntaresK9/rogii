@@ -3,12 +3,14 @@
 Funciones tomadas de notebooks/01_datos_validacion.ipynb.
 """
 
+import hashlib
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 # raíz del repo: src/rogii/data.py -> dos niveles arriba de src/rogii
 RAW = Path(__file__).resolve().parents[2] / "data" / "raw"
@@ -183,3 +185,83 @@ def to_submission(pred, sample):
     if out["tvt"].isna().any() or len(s) != len(sample):
         raise ValueError("la predicción no coincide con los ids de sample_submission")
     return out
+
+
+# ---------------------------------------------------------------- tabla maestra
+
+
+def well_row(w, split="train", raw=RAW):
+    hz, tw, ps = load_well(w, split, raw)
+    k = max(ps - 1, 0)
+    t = tw["TVT"].to_numpy()
+    conocido = hz["TVT_input"].iloc[:ps].to_numpy()
+    dx = hz["X"].iloc[-1] - hz["X"].iloc[0]
+    dy = hz["Y"].iloc[-1] - hz["Y"].iloc[0]
+
+    # formación dominante: solo si el typewell trae Geology (train)
+    form_dom, form_frac = None, np.nan
+    if "Geology" in tw.columns:
+        dentro = (conocido >= t[0]) & (conocido <= t[-1])
+        idx = np.clip(np.searchsorted(t, conocido[dentro], side="right") - 1, 0, len(t) - 1)
+        etiquetas = pd.Series(tw["Geology"].to_numpy()[idx]).dropna()
+        dom = etiquetas.mode()
+        form_dom = dom.iloc[0] if len(dom) else None
+        form_frac = float(len(etiquetas) / max(len(conocido), 1))
+
+    fila = {
+        "well": w, "n": len(hz), "ps": ps, "n_pred": len(hz) - ps,
+        "x0": hz["X"].iloc[0], "y0": hz["Y"].iloc[0], "z0": hz["Z"].iloc[0],
+        "x_ps": hz["X"].iloc[k], "y_ps": hz["Y"].iloc[k],
+        "x_end": hz["X"].iloc[-1], "y_end": hz["Y"].iloc[-1],
+        "azimuth": float(np.degrees(np.arctan2(dx, dy)) % 360),
+        "desplaz_horiz": float(np.hypot(dx, dy)),
+        "md0": hz["MD"].iloc[0], "md_ps": hz["MD"].iloc[k],
+        "tvt_ps": hz["TVT_input"].iloc[k],
+        "tw_id": hashlib.md5(pd.util.hash_pandas_object(tw[["TVT", "GR"]], index=False).to_numpy().tobytes()).hexdigest()[:8],
+        "tw_n": len(tw), "tw_step": round(float(np.median(np.diff(t))), 2),
+        "tw_min": t[0], "tw_max": t[-1],
+        "tw_cubre_pre_ps": bool(conocido.min() >= t[0] and conocido.max() <= t[-1]),
+        "form_dom": form_dom, "form_frac": form_frac,
+    }
+    if "TVT" in hz.columns:
+        fila["tw_cubre_pozo"] = bool(hz["TVT"].min() >= t[0] and hz["TVT"].max() <= t[-1])
+        fila["tw_cubre_ps"] = bool(hz["TVT"].iloc[ps:].min() >= t[0] and hz["TVT"].iloc[ps:].max() <= t[-1])
+    return fila
+
+
+def wells_table(ids_pozos, split="train", raw=RAW):
+    """Tabla maestra: una fila por pozo (`well_row`) más `az_sin` / `az_cos`."""
+    df = pd.DataFrame([well_row(w, split, raw) for w in ids_pozos])
+    rad = np.radians(df["azimuth"])
+    df["az_sin"], df["az_cos"] = np.sin(rad), np.cos(rad)
+    return df
+
+
+# ---------------------------------------------------------------- vecinos espaciales
+
+
+def neighbor_pairs(ids_pozos, paso=25, radio=525.0, raw=RAW):
+    """Pares de pozos cuya distancia mínima en planta (X, Y) es <= `radio`.
+
+    Cada trayectoria se muestrea cada `paso` ft (incluido el último punto), así que la
+    distancia puede sobrestimarse hasta en `paso` ft: usar radio = umbral + paso.
+    Devuelve (vec, xy_full): `vec` tiene columnas a, b (posiciones en ids_pozos, a < b) y d;
+    `xy_full` es la lista de trayectorias completas, útil para verificar los folds.
+    """
+    xy_full, xs, ys, ids = [], [], [], []
+    for i, w in enumerate(ids_pozos):
+        tray = load_well(w, raw=raw)[0][["X", "Y"]].to_numpy()
+        xy_full.append(tray)
+        pts = np.vstack([tray[::paso], tray[-1:]])
+        xs.append(pts[:, 0]); ys.append(pts[:, 1])
+        ids.append(np.full(len(pts), i))
+    xy = np.column_stack([np.concatenate(xs), np.concatenate(ys)])
+    ids = np.concatenate(ids)
+
+    pares = cKDTree(xy).query_pairs(radio, output_type="ndarray")
+    a, b = ids[pares[:, 0]], ids[pares[:, 1]]
+    cruz = a != b
+    d = np.hypot(*(xy[pares[cruz, 0]] - xy[pares[cruz, 1]]).T)
+    vec = (pd.DataFrame({"a": np.minimum(a[cruz], b[cruz]), "b": np.maximum(a[cruz], b[cruz]), "d": d})
+             .groupby(["a", "b"], as_index=False)["d"].min())
+    return vec, xy_full
