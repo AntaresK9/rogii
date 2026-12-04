@@ -1,7 +1,13 @@
 """Parte 2: trayectoria base geométrica e incertidumbre.
 
-`damped_trend` es el modelo final (TVT(PS) + pendiente local amortiguada).
-`predecir_lineal_geometrico` es la extrapolación lineal de TVT + Z que se evaluó y se
+Dos candidatos a trayectoria base, elegidos fuera de fold en 02_modelo_geometrico.ipynb:
+
+- `damped_trend`: TVT(PS) + pendiente local de TVT_input amortiguada con escala `tau`.
+- `linear_hybrid`: recta de TVT_input + Z vs. MD sobre la fracción reciente del tramo
+  conocido, anclada en el último punto, y constante TVT(PS) más allá de `cutoff` ft
+  (modelo "híbrido B" de 02_remodelado_jorge.ipynb).
+
+`predecir_lineal_geometrico` es la extrapolación lineal sin corte que se evaluó y se
 descartó (38.7 ft frente a 15.9 ft de la constante); la usa 02_exploracion_jorge.ipynb.
 """
 
@@ -103,11 +109,41 @@ def damped_trend(hz, ps, nwin=100, tau=100.0):
     return ultimo + pendiente * tau * (1.0 - np.exp(-dist / tau))
 
 
-def predict_wells(wells_df, horizontal_dir, nwin, tau):
-    """Aplica `damped_trend` a cada pozo de `wells_df` (columnas well, ps, n).
+def linear_hybrid(hz, ps, frac=0.4, cutoff=1000.0):
+    """Trayectoria base híbrida: recta anclada cerca del PS, constante lejos.
 
+    Ajusta TVT_input + Z frente a MD sobre la fracción `frac` más reciente de las filas
+    conocidas válidas (mínimo 3), ancla la recta en el último punto conocido y resta Z
+    en el futuro. A partir de `cutoff` ft de distancia en MD al PS la predicción pasa a
+    ser la constante TVT(PS). Con cutoff = 0 es la constante; con cutoff = inf, la recta.
+    """
+    conocidos = hz.iloc[:ps].dropna(subset=["MD", "Z", "TVT_input"])
+    futuros = hz.iloc[ps:]
+    if len(conocidos) < 3:
+        raise ValueError("Se necesitan al menos 3 puntos conocidos válidos.")
+    ventana = conocidos.iloc[-max(3, int(np.ceil(len(conocidos) * frac))):]
+    x = ventana["MD"].to_numpy(float)
+    y = (ventana["TVT_input"] + ventana["Z"]).to_numpy(float)
+    pendiente = np.polyfit(x, y, 1)[0] if np.unique(x).size > 1 else 0.0
+    ultimo = conocidos.iloc[-1]
+    md_futuro = futuros["MD"].to_numpy(float)
+    dist = md_futuro - float(ultimo["MD"])
+    tvt_z = float(ultimo["TVT_input"] + ultimo["Z"]) + pendiente * dist
+    recta = tvt_z - futuros["Z"].to_numpy(float)
+    constante = float(ultimo["TVT_input"])
+    return np.where(dist < cutoff, recta, constante)
+
+
+MODELOS = {"damped": damped_trend, "hybrid": linear_hybrid}
+
+
+def predict_wells(wells_df, horizontal_dir, modelo="damped", **params):
+    """Aplica un modelo de `MODELOS` a cada pozo de `wells_df` (columnas well, ps, n).
+
+    `params` son los del modelo: (nwin, tau) para "damped", (frac, cutoff) para "hybrid".
     Devuelve un DataFrame well, idx, dist, tvt_pred (dist = MD - MD del último punto conocido).
     """
+    fn = MODELOS[modelo] if isinstance(modelo, str) else modelo
     partes = []
     for r in wells_df.itertuples():
         hz = pd.read_parquet(Path(horizontal_dir) / f"{r.well}.parquet")
@@ -117,7 +153,7 @@ def predict_wells(wells_df, horizontal_dir, nwin, tau):
         md = hz["MD"].to_numpy(float)
         partes.append(pd.DataFrame({"well": r.well, "idx": np.arange(ps, n),
                                     "dist": md[ps:] - md[ps - 1],
-                                    "tvt_pred": damped_trend(hz, ps, nwin, tau)}))
+                                    "tvt_pred": fn(hz, ps, **params)}))
     return pd.concat(partes, ignore_index=True)
 
 

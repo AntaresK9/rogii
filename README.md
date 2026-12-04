@@ -62,3 +62,7 @@ make kernel           # (opcional) registra el kernel para VSCode
 | `make lab`     | abre JupyterLab con el entorno del repo   |
 | `make hooks`   | corre pre-commit sobre todos los archivos |
 | `make submit`  | sube una submission a Kaggle              |
+
+## Autoría y uso de IA
+
+El proyecto es del equipo: Jose Angel Morales Nuñez (Parte 1), Jorge Ogarrio León (Parte 2) y Ruben Romero (setup, Parte 3 e integración). Durante el desarrollo se utilizó Claude Code (Anthropic) como asistente: limpieza y reestructuración de los notebooks, extracción de funciones a `src/rogii/`, la trayectoria base de la Parte 2, la alineación por HMM de la Parte 3 y la redacción de parte de la documentación. Todo el código fue revisado y ejecutado por el equipo, y la autoría de los commits corresponde únicamente a sus integrantes.
